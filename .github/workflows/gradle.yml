@@ -17,6 +17,10 @@ on:
   create:
   workflow_dispatch:
 
+# Least privilege by default; jobs that publish widen this themselves.
+permissions:
+  contents: read
+
 jobs:
   unit-tests:
     if: github.event_name != 'create' || startsWith(github.ref, 'refs/tags/v')
