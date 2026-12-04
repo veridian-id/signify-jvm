@@ -39,9 +39,9 @@ def lazysodiumVersion = '5.1.4'
 def jnaVersion = '5.15.0'
 def junitVersion = '5.10.0'
 def math3Version = '3.6.1'
-def jacksonVersion = '2.18.1'
-def bouncycastleVersion = '1.79'
-def jsonVersion = '20240303'
+def jacksonVersion = '2.18.11'
+def bouncycastleVersion = '1.87'
+def jsonVersion = '20260814'
 def structuredFieldsVersion = '0.4'
 def jakartaAnnotationVersion = '2.1.1'
 def jacksonNullableVersion = '0.2.6'
@@ -77,6 +77,9 @@ dependencies {
 
 allure {
     version = '2.13.6'
+    adapter {
+        allureJavaVersion = '2.35.6'
+    }
 }
 
 // JUnit Tests (unit tests)

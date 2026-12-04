@@ -1,4 +1,4 @@
-# cf-signify-java
+# Signify-JVM
 
 ## Overview
 This project is a Java implementation of **Signify**, a library designed for "signing at the edge" within the **KERI (Key Event Receipt Infrastructure)** ecosystem. It is based on the TypeScript implementation [signify-ts](https://github.com/WebOfTrust/signify-ts) and provides similar functionality for Java developers.
