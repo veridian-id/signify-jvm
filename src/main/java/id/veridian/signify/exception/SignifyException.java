@@ -18,6 +18,8 @@ package id.veridian.signify.exception;
  *   <li>{@link SignifyAgentException} — the agent answered with an error status;
  *       its subtype {@link SignifyServerException} marks the 5xx subset where a
  *       retry may succeed.</li>
+ *   <li>{@link KeriaVersionException} — KERIA and this client are not compatible; one
+ *       of them has to be updated.</li>
  *   <li>{@link SignifyInterruptedException} — cancellation of the calling thread,
  *       never an error to retry.</li>
  *   <li>Everything else (crypto, serialization, protocol validation) indicates a bug

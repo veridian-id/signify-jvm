@@ -70,6 +70,7 @@ public class ClientingTest extends BaseMockServerTest {
 
         client.boot();
 
+        assertEquals("/version", mockWebServer.takeRequest().getPath());
         RecordedRequest request = mockWebServer.takeRequest();
         assertEquals("POST", request.getMethod());
         assertEquals("/boot", request.getPath());
@@ -94,6 +95,7 @@ public class ClientingTest extends BaseMockServerTest {
         client.connect();
 
         // Verify the state HTTP request
+        assertEquals("/version", mockWebServer.takeRequest().getPath());
         RecordedRequest stateRequest = mockWebServer.takeRequest();
         assertEquals("GET", stateRequest.getMethod());
         assertTrue(stateRequest.getPath().startsWith("/agent"));

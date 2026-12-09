@@ -18,6 +18,7 @@ import id.veridian.signify.app.Grouping.Groups;
 import id.veridian.signify.app.Notifying.Notifications;
 import id.veridian.signify.app.aiding.IdentifierController;
 import id.veridian.signify.exception.HeaderVerificationException;
+import id.veridian.signify.exception.KeriaVersionException;
 import id.veridian.signify.exception.SignifyAgentException;
 import id.veridian.signify.exception.SignifyInterruptedException;
 import id.veridian.signify.exception.SignifyTransportException;
@@ -61,6 +62,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     private Tier tier;
     private String bootUrl;
     private List<ExternalModule> externalModules;
+    private final String minKeriaVersion;
 
     private IdentifierController identifierControllerInstance = new IdentifierController(this);
     private Oobis oobisInstance = new Oobis(this);
@@ -82,6 +84,8 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
 
     private static final String DEFAULT_BOOT_URL = "http://localhost:3903";
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(30);
+    private static final String HEADER_KERIA_MIN_VERSION = "Keria-Min-Version";
+    private static final int HTTP_UPGRADE_REQUIRED = 426;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
         .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
@@ -103,10 +107,30 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         String bootUrl,
         List<ExternalModule> externalModules
     ) {
+        this(url, bran, tier, bootUrl, externalModules, KeriaVersion.MIN_KERIA_VERSION);
+    }
+
+    /**
+     * @param minKeriaVersion minimum KERIA version, can only raise {@link KeriaVersion#MIN_KERIA_VERSION}
+     *                        within its major version
+     */
+    public SignifyClient(
+        String url,
+        String bran,
+        Tier tier,
+        String bootUrl,
+        List<ExternalModule> externalModules,
+        String minKeriaVersion
+    ) {
         tier = tier != null ? tier : Tier.LOW;
         this.url = url;
         if (bran.length() < 21) {
             throw new InvalidValueException("bran must be 21 characters");
+        }
+        if (!KeriaVersion.isCompatible(minKeriaVersion, KeriaVersion.MIN_KERIA_VERSION)) {
+            throw new InvalidValueException(String.format(
+                "minimum KERIA version %s must be %s or higher, with the same major version",
+                minKeriaVersion, KeriaVersion.MIN_KERIA_VERSION));
         }
         this.bran = bran;
         this.pidx = 0;
@@ -117,6 +141,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         this.tier = tier;
         this.bootUrl = bootUrl != null ? bootUrl : DEFAULT_BOOT_URL;
         this.externalModules = externalModules != null ? externalModules : new ArrayList<>();
+        this.minKeriaVersion = minKeriaVersion;
     }
 
     public Object[] getData() {
@@ -125,8 +150,12 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
 
     /**
      * Boot a KERIA agent
+     *
+     * @throws KeriaVersionException if KERIA does not satisfy the minimum version
      */
     public void boot() {
+        checkVersion();
+
         Controller.EventResult eventData = controller != null ? controller.getEvent() : null;
         if (eventData == null) {
             throw new ExtractionException("Error getting event data");
@@ -167,10 +196,11 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         String path = "/agent/" + caid;
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(this.url + path))
+            .header(HEADER_KERIA_MIN_VERSION, minKeriaVersion)
             .GET()
             .build();
 
-        HttpResponse<String> response = send(request);
+        HttpResponse<String> response = sendToAgent(request);
 
         if (response.statusCode() == HttpURLConnection.HTTP_NOT_FOUND) {
             throw SignifyAgentException.from("GET", path, response.statusCode(), response.body(),
@@ -193,9 +223,50 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     }
 
     /**
+     * Get the version of the KERIA agent
+     */
+    public String version() {
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create(this.url + "/version"))
+            .GET()
+            .build();
+
+        HttpResponse<String> response = send(request);
+
+        // a KERIA from before versioning has no unauthenticated /version
+        if (response.statusCode() == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            throw new KeriaVersionException(null, minKeriaVersion);
+        }
+        if (response.statusCode() != HttpURLConnection.HTTP_OK) {
+            throw SignifyAgentException.from("GET", "/version", response.statusCode(), response.body());
+        }
+        return parseVersion(response);
+    }
+
+    /**
+     * Check that KERIA satisfies the minimum version
+     *
+     * @throws KeriaVersionException if it does not
+     */
+    public void checkVersion() {
+        String version = version();
+        if (!KeriaVersion.isCompatible(version, minKeriaVersion)) {
+            throw new KeriaVersionException(version, minKeriaVersion);
+        }
+    }
+
+    private static String parseVersion(HttpResponse<String> response) {
+        return Utils.fromJson(response.body(), new TypeReference<Map<String, String>>() {}).get("version");
+    }
+
+    /**
      * Connect to a KERIA agent
+     *
+     * @throws KeriaVersionException if KERIA does not satisfy the minimum version
      */
     public void connect() {
+        checkVersion();
+
         State state = state();
         if (state == null) {
             throw new IllegalStateException("State not initialized");
@@ -281,8 +352,9 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
             );
 
         finalHeaders.forEach(requestBuilder::header);
+        requestBuilder.setHeader(HEADER_KERIA_MIN_VERSION, minKeriaVersion);
 
-        HttpResponse<String> response = send(requestBuilder.build());
+        HttpResponse<String> response = sendToAgent(requestBuilder.build());
         if (response == null) {
             return null;
         }
@@ -337,10 +409,19 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(this.url + path + "?type=ixn"))
                 .header("Content-Type", "application/json")
+                .header(HEADER_KERIA_MIN_VERSION, minKeriaVersion)
                 .PUT(HttpRequest.BodyPublishers.ofString(Utils.jsonStringify(data)))
                 .build();
 
-        send(request);
+        sendToAgent(request);
+    }
+
+    private HttpResponse<String> sendToAgent(HttpRequest request) {
+        HttpResponse<String> response = send(request);
+        if (response != null && response.statusCode() == HTTP_UPGRADE_REQUIRED) {
+            throw new KeriaVersionException(parseVersion(response), minKeriaVersion);
+        }
+        return response;
     }
 
     /**
