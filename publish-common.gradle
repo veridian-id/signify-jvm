@@ -92,8 +92,8 @@ if (!name.equalsIgnoreCase("components")) {
                         // transition poll instead. Central publishes asynchronously and can take
                         // an undefined amount of time, so check once and let the pipeline pass on
                         // acceptance — JReleaser warns on giving up rather than failing.
-                        retryDelay = 1
-                        maxRetries = 1
+                        retryDelay = 30
+                        maxRetries = 60
                     }
                 }
             }
