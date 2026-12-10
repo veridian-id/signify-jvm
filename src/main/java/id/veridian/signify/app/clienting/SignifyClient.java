@@ -18,8 +18,10 @@ import id.veridian.signify.app.Grouping.Groups;
 import id.veridian.signify.app.Notifying.Notifications;
 import id.veridian.signify.app.aiding.IdentifierController;
 import id.veridian.signify.exception.HeaderVerificationException;
+import id.veridian.signify.exception.KeriaVersionException;
 import id.veridian.signify.exception.SignifyAgentException;
 import id.veridian.signify.exception.SignifyInterruptedException;
+import id.veridian.signify.exception.SignifySerializationException;
 import id.veridian.signify.exception.SignifyTransportException;
 import id.veridian.signify.app.coring.KeyStates;
 import id.veridian.signify.app.coring.Oobis;
@@ -61,6 +63,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     private Tier tier;
     private String bootUrl;
     private List<ExternalModule> externalModules;
+    private final KeriaVersionCheck versionCheck;
 
     private IdentifierController identifierControllerInstance = new IdentifierController(this);
     private Oobis oobisInstance = new Oobis(this);
@@ -82,6 +85,8 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
 
     private static final String DEFAULT_BOOT_URL = "http://localhost:3903";
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(30);
+    private static final String HEADER_KERIA_MIN_VERSION = "Keria-Min-Version";
+    private static final int HTTP_UPGRADE_REQUIRED = 426;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
         .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
@@ -103,6 +108,20 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         String bootUrl,
         List<ExternalModule> externalModules
     ) {
+        this(url, bran, tier, bootUrl, externalModules, KeriaVersionCheck.disabled());
+    }
+
+    /**
+     * @param versionCheck whether KERIA has to satisfy a minimum version, see {@link KeriaVersionCheck}
+     */
+    public SignifyClient(
+        String url,
+        String bran,
+        Tier tier,
+        String bootUrl,
+        List<ExternalModule> externalModules,
+        KeriaVersionCheck versionCheck
+    ) {
         tier = tier != null ? tier : Tier.LOW;
         this.url = url;
         if (bran.length() < 21) {
@@ -117,6 +136,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         this.tier = tier;
         this.bootUrl = bootUrl != null ? bootUrl : DEFAULT_BOOT_URL;
         this.externalModules = externalModules != null ? externalModules : new ArrayList<>();
+        this.versionCheck = versionCheck;
     }
 
     public Object[] getData() {
@@ -125,8 +145,12 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
 
     /**
      * Boot a KERIA agent
+     *
+     * @throws KeriaVersionException if a minimum version is set and KERIA does not satisfy it
      */
     public void boot() {
+        checkVersion();
+
         Controller.EventResult eventData = controller != null ? controller.getEvent() : null;
         if (eventData == null) {
             throw new ExtractionException("Error getting event data");
@@ -165,12 +189,12 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         }
 
         String path = "/agent/" + caid;
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder request = HttpRequest.newBuilder()
             .uri(URI.create(this.url + path))
-            .GET()
-            .build();
+            .GET();
+        withMinKeriaVersion(request);
 
-        HttpResponse<String> response = send(request);
+        HttpResponse<String> response = sendToAgent(request.build());
 
         if (response.statusCode() == HttpURLConnection.HTTP_NOT_FOUND) {
             throw SignifyAgentException.from("GET", path, response.statusCode(), response.body(),
@@ -193,9 +217,49 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     }
 
     /**
+     * Get the version of the KERIA agent
+     */
+    public String version() {
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create(this.url + "/version"))
+            .GET()
+            .build();
+
+        HttpResponse<String> response = send(request);
+
+        // a KERIA from before versioning has no unauthenticated /version
+        if (response.statusCode() == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            throw KeriaVersionException.unversioned(versionCheck.minimum().orElse(null));
+        }
+        if (response.statusCode() != HttpURLConnection.HTTP_OK) {
+            throw SignifyAgentException.from("GET", "/version", response.statusCode(), response.body());
+        }
+        return Utils.fromJson(response.body(), new TypeReference<Map<String, String>>() {}).get("version");
+    }
+
+    /**
+     * Check that KERIA satisfies the minimum version, if one is set
+     *
+     * @throws KeriaVersionException if it does not
+     */
+    public void checkVersion() {
+        if (!versionCheck.isEnabled()) {
+            return;
+        }
+        String version = version();
+        if (!versionCheck.accepts(version)) {
+            throw incompatible(version);
+        }
+    }
+
+    /**
      * Connect to a KERIA agent
+     *
+     * @throws KeriaVersionException if a minimum version is set and KERIA does not satisfy it
      */
     public void connect() {
+        checkVersion();
+
         State state = state();
         if (state == null) {
             throw new IllegalStateException("State not initialized");
@@ -281,8 +345,9 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
             );
 
         finalHeaders.forEach(requestBuilder::header);
+        withMinKeriaVersion(requestBuilder);
 
-        HttpResponse<String> response = send(requestBuilder.build());
+        HttpResponse<String> response = sendToAgent(requestBuilder.build());
         if (response == null) {
             return null;
         }
@@ -334,13 +399,49 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         data.put(SignifyFields.SIGS.getValue(), sigs);
 
         String path = "/agent/" + this.controller.getPre();
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder request = HttpRequest.newBuilder()
                 .uri(URI.create(this.url + path + "?type=ixn"))
                 .header("Content-Type", "application/json")
-                .PUT(HttpRequest.BodyPublishers.ofString(Utils.jsonStringify(data)))
-                .build();
+                .PUT(HttpRequest.BodyPublishers.ofString(Utils.jsonStringify(data)));
+        withMinKeriaVersion(request);
 
-        send(request);
+        sendToAgent(request.build());
+    }
+
+    private void withMinKeriaVersion(HttpRequest.Builder request) {
+        versionCheck.minimum().ifPresent(minimum -> request.setHeader(HEADER_KERIA_MIN_VERSION, minimum));
+    }
+
+    private HttpResponse<String> sendToAgent(HttpRequest request) {
+        HttpResponse<String> response = send(request);
+        if (response == null || response.statusCode() != HTTP_UPGRADE_REQUIRED) {
+            return response;
+        }
+
+        // 426 is also a generic HTTP status: one without a KERIA version is not a version refusal
+        Optional<String> version = refusedByVersion(response);
+        if (version.isEmpty()) {
+            return response;
+        }
+        throw versionCheck.isEnabled()
+                ? incompatible(version.get())
+                : KeriaVersionException.minimumRequired(version.get());
+    }
+
+    private KeriaVersionException incompatible(String version) {
+        String minimum = versionCheck.minimum().orElseThrow();
+        return versionCheck.isNewerMajor(version)
+                ? KeriaVersionException.clientOutdated(version, minimum)
+                : KeriaVersionException.keriaOutdated(version, minimum);
+    }
+
+    private static Optional<String> refusedByVersion(HttpResponse<String> response) {
+        try {
+            return Optional.ofNullable(
+                    Utils.fromJson(response.body(), new TypeReference<Map<String, String>>() {}).get("version"));
+        } catch (SignifySerializationException exception) {
+            return Optional.empty();
+        }
     }
 
     /**

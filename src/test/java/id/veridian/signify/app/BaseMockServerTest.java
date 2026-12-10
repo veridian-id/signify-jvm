@@ -48,6 +48,10 @@ public class BaseMockServerTest {
                 if (requestUrl.startsWith(url + "/agent")) {
                     return mockConnect();
                 }
+                // Handle /version endpoint
+                else if (requestUrl.equals(url + "/version")) {
+                    return mockVersion("1.0.0");
+                }
                 // Handle /boot endpoint
                 else if (requestUrl.equals(bootUrl + "/boot")) {
                     return new MockResponse()
@@ -70,6 +74,10 @@ public class BaseMockServerTest {
                 }
             }
         });
+    }
+
+    static MockResponse mockVersion(String version) {
+        return new MockResponse().setBody("{\"version\": \"" + version + "\"}");
     }
 
     @AfterEach
