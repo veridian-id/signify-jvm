@@ -3,9 +3,8 @@ package id.veridian.signify.app;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
-import id.veridian.signify.app.clienting.KeriaVersion;
+import id.veridian.signify.app.clienting.KeriaVersionCheck;
 import id.veridian.signify.app.clienting.SignifyClient;
-import id.veridian.signify.cesr.exception.InvalidValueException;
 import id.veridian.signify.exception.KeriaVersionException;
 import id.veridian.signify.exception.KeriaVersionException.Reason;
 import id.veridian.signify.exception.SignifyAgentException;
@@ -24,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class KeriaVersionTest extends BaseMockServerTest {
 
     private SignifyClient client() {
-        return new SignifyClient(url, bran, Tier.LOW, bootUrl, null, KeriaVersion.MIN_KERIA_VERSION);
+        return new SignifyClient(url, bran, Tier.LOW, bootUrl, null, KeriaVersionCheck.enabled());
     }
 
     private void respond(MockResponse version, MockResponse other) {
@@ -48,7 +47,6 @@ public class KeriaVersionTest extends BaseMockServerTest {
         "1.1.0, 1.0.5, true",
         "1.0.0, 1.0.1, false",
         "2.0.0, 1.0.0, false",
-        "1.0.0, 2.0.0, false",
         "1.1.0-rc1, 1.1.0, true",
         "1.1.0-rc1, 1.1.0-rc2, true",
         "1.0.0+build.5, 1.0.0, true",
@@ -60,7 +58,7 @@ public class KeriaVersionTest extends BaseMockServerTest {
         ", 1.0.0, false",
     })
     void comparesVersions(String version, String minimum, boolean compatible) {
-        assertEquals(compatible, KeriaVersion.isCompatible(version, minimum));
+        assertEquals(compatible, KeriaVersionCheck.atLeast(minimum).accepts(version));
     }
 
     @ParameterizedTest
@@ -187,7 +185,7 @@ public class KeriaVersionTest extends BaseMockServerTest {
 
     @Test
     void checksAndSendsAHigherMinimumFromTheClient() throws InterruptedException {
-        SignifyClient client = new SignifyClient(url, bran, Tier.LOW, bootUrl, null, "1.1.0");
+        SignifyClient client = new SignifyClient(url, bran, Tier.LOW, bootUrl, null, KeriaVersionCheck.atLeast("1.1.0"));
 
         assertThrows(KeriaVersionException.class, client::connect);
 
@@ -199,7 +197,6 @@ public class KeriaVersionTest extends BaseMockServerTest {
     @ParameterizedTest
     @ValueSource(strings = {"0.9.0", "2.0.0", "junk"})
     void refusesAnInvalidMinimumFromTheClient(String minimum) {
-        assertThrows(InvalidValueException.class,
-                () -> new SignifyClient(url, bran, Tier.LOW, bootUrl, null, minimum));
+        assertThrows(IllegalArgumentException.class, () -> KeriaVersionCheck.atLeast(minimum));
     }
 }

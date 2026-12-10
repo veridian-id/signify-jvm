@@ -63,7 +63,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     private Tier tier;
     private String bootUrl;
     private List<ExternalModule> externalModules;
-    private final String minKeriaVersion;
+    private final KeriaVersionCheck versionCheck;
 
     private IdentifierController identifierControllerInstance = new IdentifierController(this);
     private Oobis oobisInstance = new Oobis(this);
@@ -108,12 +108,11 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         String bootUrl,
         List<ExternalModule> externalModules
     ) {
-        this(url, bran, tier, bootUrl, externalModules, null);
+        this(url, bran, tier, bootUrl, externalModules, KeriaVersionCheck.disabled());
     }
 
     /**
-     * @param minKeriaVersion minimum KERIA version, or null to skip the version check. At least
-     *                        {@link KeriaVersion#MIN_KERIA_VERSION}, within its major version
+     * @param versionCheck whether KERIA has to satisfy a minimum version, see {@link KeriaVersionCheck}
      */
     public SignifyClient(
         String url,
@@ -121,17 +120,12 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         Tier tier,
         String bootUrl,
         List<ExternalModule> externalModules,
-        String minKeriaVersion
+        KeriaVersionCheck versionCheck
     ) {
         tier = tier != null ? tier : Tier.LOW;
         this.url = url;
         if (bran.length() < 21) {
             throw new InvalidValueException("bran must be 21 characters");
-        }
-        if (minKeriaVersion != null && !KeriaVersion.isCompatible(minKeriaVersion, KeriaVersion.MIN_KERIA_VERSION)) {
-            throw new InvalidValueException(String.format(
-                "minimum KERIA version %s must be %s or higher, with the same major version",
-                minKeriaVersion, KeriaVersion.MIN_KERIA_VERSION));
         }
         this.bran = bran;
         this.pidx = 0;
@@ -142,7 +136,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         this.tier = tier;
         this.bootUrl = bootUrl != null ? bootUrl : DEFAULT_BOOT_URL;
         this.externalModules = externalModules != null ? externalModules : new ArrayList<>();
-        this.minKeriaVersion = minKeriaVersion;
+        this.versionCheck = versionCheck;
     }
 
     public Object[] getData() {
@@ -235,7 +229,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
 
         // a KERIA from before versioning has no unauthenticated /version
         if (response.statusCode() == HttpURLConnection.HTTP_UNAUTHORIZED) {
-            throw KeriaVersionException.unversioned(minKeriaVersion);
+            throw KeriaVersionException.unversioned(versionCheck.minimum().orElse(null));
         }
         if (response.statusCode() != HttpURLConnection.HTTP_OK) {
             throw SignifyAgentException.from("GET", "/version", response.statusCode(), response.body());
@@ -249,11 +243,11 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
      * @throws KeriaVersionException if it does not
      */
     public void checkVersion() {
-        if (minKeriaVersion == null) {
+        if (!versionCheck.isEnabled()) {
             return;
         }
         String version = version();
-        if (!KeriaVersion.isCompatible(version, minKeriaVersion)) {
+        if (!versionCheck.accepts(version)) {
             throw incompatible(version);
         }
     }
@@ -415,9 +409,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     }
 
     private void withMinKeriaVersion(HttpRequest.Builder request) {
-        if (minKeriaVersion != null) {
-            request.setHeader(HEADER_KERIA_MIN_VERSION, minKeriaVersion);
-        }
+        versionCheck.minimum().ifPresent(minimum -> request.setHeader(HEADER_KERIA_MIN_VERSION, minimum));
     }
 
     private HttpResponse<String> sendToAgent(HttpRequest request) {
@@ -431,15 +423,16 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         if (version.isEmpty()) {
             return response;
         }
-        throw minKeriaVersion != null
+        throw versionCheck.isEnabled()
                 ? incompatible(version.get())
                 : KeriaVersionException.minimumRequired(version.get());
     }
 
     private KeriaVersionException incompatible(String version) {
-        return KeriaVersion.isNewerMajor(version, minKeriaVersion)
-                ? KeriaVersionException.clientOutdated(version, minKeriaVersion)
-                : KeriaVersionException.keriaOutdated(version, minKeriaVersion);
+        String minimum = versionCheck.minimum().orElseThrow();
+        return versionCheck.isNewerMajor(version)
+                ? KeriaVersionException.clientOutdated(version, minimum)
+                : KeriaVersionException.keriaOutdated(version, minimum);
     }
 
     private static Optional<String> refusedByVersion(HttpResponse<String> response) {
