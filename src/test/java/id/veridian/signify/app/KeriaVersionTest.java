@@ -7,6 +7,7 @@ import id.veridian.signify.app.clienting.KeriaVersion;
 import id.veridian.signify.app.clienting.SignifyClient;
 import id.veridian.signify.cesr.exception.InvalidValueException;
 import id.veridian.signify.exception.KeriaVersionException;
+import id.veridian.signify.exception.KeriaVersionException.Reason;
 import id.veridian.signify.exception.SignifyAgentException;
 import id.veridian.signify.generated.keria.model.Tier;
 import org.jetbrains.annotations.NotNull;
@@ -63,14 +64,15 @@ public class KeriaVersionTest extends BaseMockServerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"2.0.0, true", "0.9.0, false"})
-    void refusesToConnectToAnIncompatibleKeria(String version, boolean clientOutdated) {
+    @CsvSource({"2.0.0, CLIENT_OUTDATED, true", "0.9.0, KERIA_OUTDATED, false"})
+    void refusesToConnectToAnIncompatibleKeria(String version, Reason reason, boolean clientOutdated) {
         respond(mockVersion(version), new MockResponse());
 
         KeriaVersionException exception = assertThrows(KeriaVersionException.class, client()::connect);
 
         assertEquals(Optional.of(version), exception.getAgentVersion());
         assertEquals("1.0.0", exception.getMinKeriaVersion());
+        assertEquals(reason, exception.getReason());
         assertEquals(clientOutdated, exception.isClientOutdated());
         assertEquals(1, mockWebServer.getRequestCount());
     }
@@ -81,9 +83,24 @@ public class KeriaVersionTest extends BaseMockServerTest {
 
         KeriaVersionException exception = assertThrows(KeriaVersionException.class, client()::boot);
 
+        assertEquals(Reason.KERIA_UNVERSIONED, exception.getReason());
+        assertEquals("KERIA does not report a version (requires 1.0.0)", exception.getMessage());
         assertEquals(Optional.empty(), exception.getAgentVersion());
         assertFalse(exception.isClientOutdated());
         assertEquals(1, mockWebServer.getRequestCount());
+    }
+
+    @Test
+    void reportsAKeriaFromBeforeVersioningToAClientWithoutAMinimum() {
+        SignifyClient client = new SignifyClient(url, bran, Tier.LOW, bootUrl, null);
+        respond(new MockResponse().setResponseCode(401), new MockResponse());
+
+        KeriaVersionException exception = assertThrows(KeriaVersionException.class, client::version);
+
+        assertEquals(Reason.KERIA_UNVERSIONED, exception.getReason());
+        assertEquals("KERIA does not report a version", exception.getMessage());
+        assertEquals(Optional.empty(), exception.getAgentVersion());
+        assertNull(exception.getMinKeriaVersion());
     }
 
     @Test
@@ -130,8 +147,28 @@ public class KeriaVersionTest extends BaseMockServerTest {
 
         KeriaVersionException exception = assertThrows(KeriaVersionException.class, client::connect);
 
+        assertEquals(Reason.MINIMUM_REQUIRED, exception.getReason());
         assertEquals("KERIA 1.0.0 requires a minimum KERIA version from the client", exception.getMessage());
+        assertEquals(Optional.of("1.0.0"), exception.getAgentVersion());
+        assertNull(exception.getMinKeriaVersion());
         assertFalse(exception.isClientOutdated());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Upgrade Required", "{}", ""})
+    void reportsA426WithoutAKeriaVersionAsItIs(String body) {
+        SignifyClient withoutMinimum = new SignifyClient(url, bran, Tier.LOW, bootUrl, null);
+        SignifyClient withMinimum = client();
+        withoutMinimum.connect();
+        withMinimum.connect();
+        respond(mockVersion("1.0.0"), new MockResponse().setResponseCode(426).setBody(body));
+
+        for (SignifyClient client : List.of(withoutMinimum, withMinimum)) {
+            SignifyAgentException exception = assertThrows(
+                    SignifyAgentException.class, () -> client.fetch("/contacts", "GET", null));
+
+            assertEquals(426, exception.getStatusCode());
+        }
     }
 
     @Test
@@ -144,6 +181,7 @@ public class KeriaVersionTest extends BaseMockServerTest {
                 KeriaVersionException.class, () -> client.fetch("/contacts", "GET", null));
 
         assertEquals(Optional.of("2.0.0"), exception.getAgentVersion());
+        assertEquals(Reason.CLIENT_OUTDATED, exception.getReason());
         assertTrue(exception.isClientOutdated());
     }
 

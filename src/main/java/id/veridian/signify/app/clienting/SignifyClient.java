@@ -21,6 +21,7 @@ import id.veridian.signify.exception.HeaderVerificationException;
 import id.veridian.signify.exception.KeriaVersionException;
 import id.veridian.signify.exception.SignifyAgentException;
 import id.veridian.signify.exception.SignifyInterruptedException;
+import id.veridian.signify.exception.SignifySerializationException;
 import id.veridian.signify.exception.SignifyTransportException;
 import id.veridian.signify.app.coring.KeyStates;
 import id.veridian.signify.app.coring.Oobis;
@@ -234,12 +235,12 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
 
         // a KERIA from before versioning has no unauthenticated /version
         if (response.statusCode() == HttpURLConnection.HTTP_UNAUTHORIZED) {
-            throw new KeriaVersionException(null, minKeriaVersion);
+            throw KeriaVersionException.unversioned(minKeriaVersion);
         }
         if (response.statusCode() != HttpURLConnection.HTTP_OK) {
             throw SignifyAgentException.from("GET", "/version", response.statusCode(), response.body());
         }
-        return parseVersion(response);
+        return Utils.fromJson(response.body(), new TypeReference<Map<String, String>>() {}).get("version");
     }
 
     /**
@@ -253,12 +254,8 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         }
         String version = version();
         if (!KeriaVersion.isCompatible(version, minKeriaVersion)) {
-            throw new KeriaVersionException(version, minKeriaVersion);
+            throw incompatible(version);
         }
-    }
-
-    private static String parseVersion(HttpResponse<String> response) {
-        return Utils.fromJson(response.body(), new TypeReference<Map<String, String>>() {}).get("version");
     }
 
     /**
@@ -425,10 +422,33 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
 
     private HttpResponse<String> sendToAgent(HttpRequest request) {
         HttpResponse<String> response = send(request);
-        if (response != null && response.statusCode() == HTTP_UPGRADE_REQUIRED) {
-            throw new KeriaVersionException(parseVersion(response), minKeriaVersion);
+        if (response == null || response.statusCode() != HTTP_UPGRADE_REQUIRED) {
+            return response;
         }
-        return response;
+
+        // 426 is also a generic HTTP status: one without a KERIA version is not a version refusal
+        Optional<String> version = refusedByVersion(response);
+        if (version.isEmpty()) {
+            return response;
+        }
+        throw minKeriaVersion != null
+                ? incompatible(version.get())
+                : KeriaVersionException.minimumRequired(version.get());
+    }
+
+    private KeriaVersionException incompatible(String version) {
+        return KeriaVersion.isNewerMajor(version, minKeriaVersion)
+                ? KeriaVersionException.clientOutdated(version, minKeriaVersion)
+                : KeriaVersionException.keriaOutdated(version, minKeriaVersion);
+    }
+
+    private static Optional<String> refusedByVersion(HttpResponse<String> response) {
+        try {
+            return Optional.ofNullable(
+                    Utils.fromJson(response.body(), new TypeReference<Map<String, String>>() {}).get("version"));
+        } catch (SignifySerializationException exception) {
+            return Optional.empty();
+        }
     }
 
     /**
