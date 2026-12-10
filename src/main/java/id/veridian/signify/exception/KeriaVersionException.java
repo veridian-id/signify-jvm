@@ -14,8 +14,11 @@ public class KeriaVersionException extends SignifyException {
     private final String minKeriaVersion;
 
     public KeriaVersionException(String agentVersion, String minKeriaVersion) {
-        super(String.format("Incompatible KERIA version %s (requires %s)",
-                agentVersion != null ? agentVersion : "unknown", minKeriaVersion));
+        super(minKeriaVersion != null
+                ? String.format("Incompatible KERIA version %s (requires %s)",
+                        agentVersion != null ? agentVersion : "unknown", minKeriaVersion)
+                : String.format("KERIA %s requires a minimum KERIA version from the client",
+                        agentVersion != null ? agentVersion : "unknown"));
         this.agentVersion = agentVersion;
         this.minKeriaVersion = minKeriaVersion;
     }
@@ -25,6 +28,7 @@ public class KeriaVersionException extends SignifyException {
         return Optional.ofNullable(agentVersion);
     }
 
+    /** Null if the client has no minimum, while KERIA requires one. */
     public String getMinKeriaVersion() {
         return minKeriaVersion;
     }

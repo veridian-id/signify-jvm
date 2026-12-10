@@ -124,6 +124,17 @@ public class KeriaVersionTest extends BaseMockServerTest {
     }
 
     @Test
+    void explainsA426WithoutAMinimum() {
+        SignifyClient client = new SignifyClient(url, bran, Tier.LOW, bootUrl, null);
+        respond(mockVersion("1.0.0"), mockVersion("1.0.0").setResponseCode(426));
+
+        KeriaVersionException exception = assertThrows(KeriaVersionException.class, client::connect);
+
+        assertEquals("KERIA 1.0.0 requires a minimum KERIA version from the client", exception.getMessage());
+        assertFalse(exception.isClientOutdated());
+    }
+
+    @Test
     void mapsA426OnAnyRequest() {
         SignifyClient client = client();
         client.connect();
