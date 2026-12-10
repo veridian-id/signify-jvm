@@ -107,12 +107,12 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         String bootUrl,
         List<ExternalModule> externalModules
     ) {
-        this(url, bran, tier, bootUrl, externalModules, KeriaVersion.MIN_KERIA_VERSION);
+        this(url, bran, tier, bootUrl, externalModules, null);
     }
 
     /**
-     * @param minKeriaVersion minimum KERIA version, can only raise {@link KeriaVersion#MIN_KERIA_VERSION}
-     *                        within its major version
+     * @param minKeriaVersion minimum KERIA version, or null to skip the version check. At least
+     *                        {@link KeriaVersion#MIN_KERIA_VERSION}, within its major version
      */
     public SignifyClient(
         String url,
@@ -127,7 +127,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         if (bran.length() < 21) {
             throw new InvalidValueException("bran must be 21 characters");
         }
-        if (!KeriaVersion.isCompatible(minKeriaVersion, KeriaVersion.MIN_KERIA_VERSION)) {
+        if (minKeriaVersion != null && !KeriaVersion.isCompatible(minKeriaVersion, KeriaVersion.MIN_KERIA_VERSION)) {
             throw new InvalidValueException(String.format(
                 "minimum KERIA version %s must be %s or higher, with the same major version",
                 minKeriaVersion, KeriaVersion.MIN_KERIA_VERSION));
@@ -151,7 +151,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     /**
      * Boot a KERIA agent
      *
-     * @throws KeriaVersionException if KERIA does not satisfy the minimum version
+     * @throws KeriaVersionException if a minimum version is set and KERIA does not satisfy it
      */
     public void boot() {
         checkVersion();
@@ -194,13 +194,12 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         }
 
         String path = "/agent/" + caid;
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder request = HttpRequest.newBuilder()
             .uri(URI.create(this.url + path))
-            .header(HEADER_KERIA_MIN_VERSION, minKeriaVersion)
-            .GET()
-            .build();
+            .GET();
+        withMinKeriaVersion(request);
 
-        HttpResponse<String> response = sendToAgent(request);
+        HttpResponse<String> response = sendToAgent(request.build());
 
         if (response.statusCode() == HttpURLConnection.HTTP_NOT_FOUND) {
             throw SignifyAgentException.from("GET", path, response.statusCode(), response.body(),
@@ -244,11 +243,14 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     }
 
     /**
-     * Check that KERIA satisfies the minimum version
+     * Check that KERIA satisfies the minimum version, if one is set
      *
      * @throws KeriaVersionException if it does not
      */
     public void checkVersion() {
+        if (minKeriaVersion == null) {
+            return;
+        }
         String version = version();
         if (!KeriaVersion.isCompatible(version, minKeriaVersion)) {
             throw new KeriaVersionException(version, minKeriaVersion);
@@ -262,7 +264,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     /**
      * Connect to a KERIA agent
      *
-     * @throws KeriaVersionException if KERIA does not satisfy the minimum version
+     * @throws KeriaVersionException if a minimum version is set and KERIA does not satisfy it
      */
     public void connect() {
         checkVersion();
@@ -352,7 +354,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
             );
 
         finalHeaders.forEach(requestBuilder::header);
-        requestBuilder.setHeader(HEADER_KERIA_MIN_VERSION, minKeriaVersion);
+        withMinKeriaVersion(requestBuilder);
 
         HttpResponse<String> response = sendToAgent(requestBuilder.build());
         if (response == null) {
@@ -406,14 +408,19 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         data.put(SignifyFields.SIGS.getValue(), sigs);
 
         String path = "/agent/" + this.controller.getPre();
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder request = HttpRequest.newBuilder()
                 .uri(URI.create(this.url + path + "?type=ixn"))
                 .header("Content-Type", "application/json")
-                .header(HEADER_KERIA_MIN_VERSION, minKeriaVersion)
-                .PUT(HttpRequest.BodyPublishers.ofString(Utils.jsonStringify(data)))
-                .build();
+                .PUT(HttpRequest.BodyPublishers.ofString(Utils.jsonStringify(data)));
+        withMinKeriaVersion(request);
 
-        sendToAgent(request);
+        sendToAgent(request.build());
+    }
+
+    private void withMinKeriaVersion(HttpRequest.Builder request) {
+        if (minKeriaVersion != null) {
+            request.setHeader(HEADER_KERIA_MIN_VERSION, minKeriaVersion);
+        }
     }
 
     private HttpResponse<String> sendToAgent(HttpRequest request) {

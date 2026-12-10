@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class KeriaVersionTest extends BaseMockServerTest {
 
     private SignifyClient client() {
-        return new SignifyClient(url, bran, Tier.LOW, bootUrl, null);
+        return new SignifyClient(url, bran, Tier.LOW, bootUrl, null, KeriaVersion.MIN_KERIA_VERSION);
     }
 
     private void respond(MockResponse version, MockResponse other) {
@@ -109,6 +109,18 @@ public class KeriaVersionTest extends BaseMockServerTest {
         requests.subList(0, 3).forEach(request -> assertNull(minimumSentWith(request)));
         assertEquals(6, requests.size());
         requests.subList(3, 6).forEach(request -> assertEquals("1.0.0", minimumSentWith(request)));
+    }
+
+    @Test
+    void skipsTheCheckByDefault() throws InterruptedException {
+        SignifyClient client = new SignifyClient(url, bran, Tier.LOW, bootUrl, null);
+
+        client.connect();
+        client.fetch("/contacts", "GET", null);
+
+        List<RecordedRequest> requests = getRecordedRequests();
+        assertTrue(requests.stream().noneMatch(request -> "/version".equals(request.getPath())));
+        requests.forEach(request -> assertNull(minimumSentWith(request)));
     }
 
     @Test

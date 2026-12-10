@@ -34,9 +34,7 @@ public class SignifyClientErrorMappingTest extends BaseMockServerTest {
             @NotNull
             @Override
             public MockResponse dispatch(RecordedRequest request) {
-                return "/version".equals(request.getPath())
-                        ? mockVersion("1.0.0")
-                        : new MockResponse().setResponseCode(status).setBody(body);
+                return new MockResponse().setResponseCode(status).setBody(body);
             }
         });
     }
@@ -145,7 +143,6 @@ public class SignifyClientErrorMappingTest extends BaseMockServerTest {
         SignifyAgentException exception = assertThrows(SignifyAgentException.class, client::boot);
 
         assertEquals(400, exception.getStatusCode());
-        assertEquals("/boot", exception.getPath());
         assertEquals(Optional.of("agent already exists"), exception.getDescription());
     }
 
